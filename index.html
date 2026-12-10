@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>團隊醫療險選品與綜合保障分析系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: white !important; }
+      .print-shadow-none { box-shadow: none !important; border: 1px solid #e2e8f0 !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen font-sans">
+
+  <!-- Top Navbar -->
+  <header class="bg-slate-900 text-white shadow-md no-print">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-lg bg-teal-500 flex items-center justify-center font-bold text-slate-900 text-lg">保</div>
+        <div>
+          <h1 class="text-lg font-bold tracking-wide">團隊醫療險選品與綜合保障分析系統</h1>
+          <p class="text-xs text-slate-400">現售純保障醫療險庫 ・ 建議書即時彙整（不留存客戶資料）</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-3">
+        <span id="dbStatusBadge" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+          未設定資料庫連線
+        </span>
+        <button onclick="openSettingsModal()" class="text-xs bg-slate-800 hover:bg-slate-700 border border-slate-600 px-3 py-1.5 rounded-lg transition">
+          ⚙ 系統設定 (Supabase / Gemini)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <div class="bg-white border-b border-slate-200 no-print">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex space-x-6">
+      <button id="tab-btn-compare" onclick="switchTab('compare')" class="py-3.5 px-1 border-b-2 border-teal-600 text-teal-700 font-semibold text-sm">
+        1. 現售醫療險選品比對庫
+      </button>
+      <button id="tab-btn-proposal" onclick="switchTab('proposal')" class="py-3.5 px-1 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-sm">
+        2. 多份建議書綜合保障分析（即時匯出）
+      </button>
+      <button id="tab-btn-admin" onclick="switchTab('admin')" class="py-3.5 px-1 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-sm">
+        3. 現售條款庫管理（新增 / 停售下架）
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- ==================== TAB 1: 現售醫療險選品比對庫 ==================== -->
+    <section id="tab-compare" class="space-y-6">
+      <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 no-print">
+        <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">做建議書前快速選品：同類現售商品條款差異比對</h2>
+            <p class="text-xs text-slate-500 mt-0.5">先選擇險種分類，再勾選 2～4 檔現售商品進行並排條款差異比較。</p>
+          </div>
+          <div class="flex items-center space-x-2">
+            <label class="text-xs font-medium text-slate-600">險種分類：</label>
+            <select id="categoryFilter" onchange="renderProductSelector()" class="text-sm border border-slate-300 rounded-lg px-3 py-1.5 bg-white focus:ring-2 focus:ring-teal-500 outline-none">
+              <option value="ALL">全部現售險種</option>
+              <option value="防癌險" selected>防癌險</option>
+              <option value="手術險">手術險</option>
+              <option value="實支實付">實支實付</option>
+              <option value="重大傷病">重大傷病</option>
+              <option value="意外險">意外險</option>
+            </select>
+            <button onclick="clearSelectedProducts()" class="text-xs text-slate-500 hover:text-slate-800 px-2.5 py-1.5 border border-slate-200 rounded-lg">
+              清除勾選
+            </button>
+          </div>
+        </div>
+
+        <div id="productSelectorList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+      </div>
+
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+          <div>
+            <h3 class="text-base font-bold text-slate-800">現售商品核心條款差異對照表</h3>
+            <p id="compareSubtitle" class="text-xs text-slate-500">已選取 0 檔商品（建議勾選 2～4 檔同類商品）</p>
+          </div>
+          <div class="flex items-center space-x-2 no-print">
+            <button onclick="copyComparisonText()" class="text-xs bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-3 py-1.5 rounded-lg font-medium transition">
+              📋 複製文字摘要
+            </button>
+            <button onclick="window.print()" class="text-xs bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 rounded-lg font-medium transition">
+              🖨 列印 / 存成 PDF
+            </button>
+          </div>
+        </div>
+        <div id="comparisonTableContainer" class="overflow-x-auto p-5">
+          <div class="text-center py-12 text-slate-400 text-sm">請從上方勾選至少 1 檔現售商品開始比對</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 多份建議書綜合保障分析 ==================== -->
+    <section id="tab-proposal" class="hidden space-y-6">
+      <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 no-print">
+        <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
+          <div>
+            <div class="flex items-center space-x-2">
+              <h2 class="text-base font-bold text-slate-800">多份建議書綜合保障分析（當次處理・不留存資料庫）</h2>
+              <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">隱私保護模式</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-1">
+              上傳同一位保戶的 2～4 份建議書 PDF，系統自動遮蔽姓名與聯絡個資後彙整成分析表。匯出後可一鍵清空，不在雲端儲存任何保戶紀錄。
+            </p>
+          </div>
+          <div class="flex items-center space-x-2">
+            <button onclick="resetProposalData()" class="text-xs bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-lg font-medium">
+              🗑 一鍵清空（換下一位保戶）
+            </button>
+          </div>
+        </div>
+
+        <div class="border-2 border-dashed border-slate-300 hover:border-teal-500 rounded-xl p-6 text-center transition bg-slate-50/50">
+          <input type="file" id="proposalFilesInput" accept=".pdf" multiple class="hidden" onchange="handleProposalUpload(event)" />
+          <label for="proposalFilesInput" class="cursor-pointer block">
+            <div class="text-teal-600 font-semibold text-sm mb-1">點擊選擇或拖曳多份建議書 PDF（支援同時選取 2～4 份）</div>
+            <p class="text-xs text-slate-400">系統將於瀏覽器端讀取文字並自動去識別化（遮蔽真實姓名、身分證字號與電話）</p>
+          </label>
+          <div id="uploadedFileList" class="mt-3 flex flex-wrap justify-center gap-2"></div>
+          <div id="parseActionArea" class="mt-4 hidden">
+            <button id="runParseBtn" onclick="analyzeUploadedProposals()" class="bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold px-5 py-2 rounded-lg shadow-sm transition">
+              ✨ 開始彙整並產出綜合保障分析表
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="proposalReportArea" class="space-y-6">
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4 print-shadow-none">
+          <div>
+            <div class="flex items-center space-x-3">
+              <h3 class="text-lg font-bold text-slate-900">綜合保障分析報告</h3>
+              <label class="inline-flex items-center text-xs text-slate-600 cursor-pointer no-print">
+                <input type="checkbox" id="maskNameToggle" checked onchange="renderProposalReport()" class="mr-1.5 rounded text-teal-600" />
+                個資遮蔽顯示（姓氏+OO）
+              </label>
+            </div>
+            <p id="clientMetaSummary" class="text-xs text-slate-500 mt-1">
+              被保險人：尚未載入（—）｜要保人：—｜規劃日期：—
+            </p>
+          </div>
+          <div class="flex items-center space-x-2 no-print">
+            <button onclick="exportProposalExcel()" class="text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-lg font-medium transition">
+              📊 匯出 Excel (.xlsx)
+            </button>
+            <button onclick="window.print()" class="text-xs bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-lg font-medium transition">
+              🖨 匯出 PDF / 列印報告
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
+          <div class="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+            <h4 class="text-sm font-bold text-slate-800">一、 各家方案保單配置與年繳保費總表</h4>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th class="py-2.5 px-4 font-semibold">保險公司</th>
+                  <th class="py-2.5 px-4 font-semibold">商品名稱（主/附約與代號）</th>
+                  <th class="py-2.5 px-4 font-semibold">計畫別 / 保額</th>
+                  <th class="py-2.5 px-4 font-semibold">繳費年期</th>
+                  <th class="py-2.5 px-4 font-semibold">保障 / 續保</th>
+                  <th class="py-2.5 px-4 font-semibold text-right">年繳保費</th>
+                  <th class="py-2.5 px-4 font-semibold">關鍵備註</th>
+                </tr>
+              </thead>
+              <tbody id="policyListBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden print-shadow-none">
+          <div class="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
+            <h4 class="text-sm font-bold text-slate-800">二、 醫療與意外保障額度平行對照表</h4>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead id="coverageCompareHead"></thead>
+              <tbody id="coverageCompareBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-amber-50/70 rounded-xl border border-amber-200 p-5 print-shadow-none">
+          <h4 class="text-sm font-bold text-amber-900 mb-2.5">三、 系統條款檢核與業務提案重點摘要</h4>
+          <ul id="diagnosticList" class="space-y-2 text-xs text-amber-950 list-disc pl-5"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: 現售條款庫管理 ==================== -->
+    <section id="tab-admin" class="hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 lg:col-span-1">
+          <h2 class="text-base font-bold text-slate-800 mb-1">新增現售醫療險商品</h2>
+          <p class="text-xs text-slate-500 mb-4">團隊有問到新商品時再補建即可，儲存後全體夥伴即時同步。</p>
+          <form id="addProductForm" onsubmit="handleAddProduct(event)" class="space-y-3 text-xs">
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-medium text-slate-700 mb-1">保險公司 *</label>
+                <input type="text" id="f_company" required placeholder="例：全球人壽" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label class="block font-medium text-slate-700 mb-1">險種分類 *</label>
+                <select id="f_category" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white">
+                  <option value="防癌險">防癌險</option>
+                  <option value="手術險">手術險</option>
+                  <option value="實支實付">實支實付</option>
+                  <option value="重大傷病">重大傷病</option>
+                  <option value="意外險">意外險</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2.5">
+              <div class="col-span-2">
+                <label class="block font-medium text-slate-700 mb-1">商品全名 *</label>
+                <input type="text" id="f_product_name" required placeholder="例：醫卡讚85重大傷病定期..." class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label class="block font-medium text-slate-700 mb-1">商品代號 *</label>
+                <input type="text" id="f_product_code" required placeholder="例：DCE" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-medium text-slate-700 mb-1">主附約與年期 *</label>
+                <input type="text" id="f_contract_type" required placeholder="例：附約 (1年期)" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label class="block font-medium text-slate-700 mb-1">疾病等待期</label>
+                <input type="text" id="f_waiting_period" value="30日" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">保障期間與投保年齡</label>
+              <input type="text" id="f_coverage_period" placeholder="例：續保至 81 歲 (0～70歲)" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">核心理賠給付方式與重點 *</label>
+              <textarea id="f_core_benefits" required rows="2" placeholder="輸入一次金比例、日額或倍數重點..." class="w-full border border-slate-300 rounded-lg px-3 py-2"></textarea>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">特殊條款亮點或限制</label>
+              <textarea id="f_special_terms" rows="2" placeholder="例：健保2-2-7限制、特定部位加碼、正副本要求..." class="w-full border border-slate-300 rounded-lg px-3 py-2"></textarea>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">業務選品一句話建議</label>
+              <input type="text" id="f_sales_pitch" placeholder="例：適合預算有限想拉高一次金的客戶" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+            </div>
+            <button type="submit" class="w-full bg-teal-600 hover:bg-teal-700 text-white font-semibold py-2.5 rounded-lg transition">
+              ＋ 寫入現售商品庫
+            </button>
+          </form>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 lg:col-span-2">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h2 class="text-base font-bold text-slate-800">現售商品庫清單（停售即下架）</h2>
+              <p class="text-xs text-slate-500">切換為「停售下架」後，前台選品比對庫將自動隱藏該商品。</p>
+            </div>
+            <button onclick="loadProductsFromDB()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-lg">
+              🔄 重新同步資料庫
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th class="py-2.5 px-3">公司 / 分類</th>
+                  <th class="py-2.5 px-3">商品名稱 (代號)</th>
+                  <th class="py-2.5 px-3">性質</th>
+                  <th class="py-2.5 px-3 text-center">販售狀態</th>
+                </tr>
+              </thead>
+              <tbody id="adminProductTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-base font-bold text-slate-800">系統連線設定（僅儲存於本機瀏覽器）</h3>
+        <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-700 text-lg">✕</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">1. Supabase API URL (Project URL)</label>
+          <input type="text" id="cfg_supabase_url" placeholder="https://xxxxxxxxxxxx.supabase.co" class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono" />
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">2. Supabase Publishable Key (前端公開金鑰)</label>
+          <input type="text" id="cfg_supabase_key" placeholder="sb_publishable_..." class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono" />
+        </div>
+        <div class="pt-2 border-t border-slate-100">
+          <label class="block font-semibold text-slate-700 mb-1">3. Gemini API Key（用於真實解析上傳的建議書 PDF）</label>
+          <input type="password" id="cfg_gemini_key" placeholder="AIzaSy..." class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono" />
+          <p class="text-[11px] text-slate-400 mt-1">填入 Gemini API Key 後，即可直接解析上傳的建議書 PDF。</p>
+        </div>
+      </div>
+      <div class="flex justify-end space-x-2 pt-2">
+        <button onclick="closeSettingsModal()" class="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg">取消</button>
+        <button onclick="saveSettings()" class="px-4 py-2 text-xs bg-teal-600 hover:bg-teal-700 text-white font-semibold rounded-lg">儲存並連線</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 預設初始設定（已填入你的 Supabase 網址與 Publishable Key）
+    // =========================================================================
+    const DEFAULT_SUPABASE_URL = "https://kgtyzdsvxirpndtojexz.supabase.co";
+    const DEFAULT_SUPABASE_KEY = "sb_publishable_fVmG8gZM9QYpjX9YqpIHTA_3jxOjzKg";
+
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    let supabaseClient = null;
+    let allProducts = [];
+    let selectedProductIds = new Set();
+    let uploadedFiles = [];
+
+    const FALLBACK_PRODUCTS = [
+      { id: '1', company: '全球人壽', category: '防癌險', product_name: '臻心一意防癌一年期健康保險附約', product_code: 'XCF', contract_type: '附約 (1年期 / 自然費率)', coverage_period: '續保至 81 歲 (0～70歲)', waiting_period: '90日', core_benefits: '純一次金：輕度次年起 20%（首年 10%）、重度次年起 100%（首年 50%）', special_terms: '6大特定重度癌症次年起額外 +50%', sales_pitch: '結構最單純的高槓桿一次金，適合預算有限想拉高一次金額度。', is_active: true },
+      { id: '2', company: '全球人壽', category: '防癌險', product_name: '臻愛20防癌一年期健康保險附約', product_code: 'XCC', contract_type: '附約 (1年期 / 自然費率)', coverage_period: '續保至 81 歲 (0～65歲)', waiting_period: '90日', core_benefits: '一次金＋20年追蹤：低侵襲性 20%（限1次）、侵襲性 100%（契約即終止）', special_terms: '6大特定癌症額外 +200%；重度罹癌後20年內每年仍確診重度癌症：第1-10年給200%/年、第11-20年給300%/年', sales_pitch: '適合擔心癌症復發轉移、需要長期抗癌生活與標靶資金的客戶。', is_active: true },
+      { id: '3', company: '全球人壽', category: '防癌險', product_name: '臻心85防癌定期健康保險附約', product_code: 'XCE', contract_type: '附約 (10/15/20/30年期 / 平準費率)', coverage_period: '至 85 歲 (0～65歲)', waiting_period: '90日', core_benefits: '次年起初期(原位癌)/輕度/重度癌症皆直接給付 12 倍保額（同額給付）', special_terms: '針對19種第3、4期特定癌症加碼：診斷日再給12倍＋次年起每月1倍（最高120倍）＋每年化放療5倍；含豁免與健康回饋金', sales_pitch: '原位癌與輕度癌直接給足12倍（與重度同額），適合重視早期發現保障且偏好平準費率者。', is_active: true },
+      { id: '4', company: '全球人壽', category: '防癌險', product_name: '臻惜一生防癌終身健康保險', product_code: 'PCF', contract_type: '主約 (10～30年期 / 平準費率)', coverage_period: '終身至 110 歲 (0～70歲)', waiting_period: '90日', core_benefits: '初期 10%、輕度 30%、重度 100%（需扣除已領初期/輕度）', special_terms: '6大特定癌症額外 +30%；重度罹癌先給 12%＋每月 1% 生活扶助金（最高 60%）；無身故退還保費', sales_pitch: '純保障終身防癌主約，適合無其他主約、希望終身有生活扶助金機制的客戶。', is_active: true },
+      { id: '5', company: '全球人壽', category: '防癌險', product_name: '臻惜85防癌定期健康保險', product_code: 'PCG', contract_type: '主約 (10～30年期 / 平準費率)', coverage_period: '至 85 歲 (0～65歲)', waiting_period: '90日', core_benefits: '初期 10%、輕度 30%、重度 100%（需扣除已領初期/輕度）', special_terms: '給付架構同 PCF，保障至85歲且多「身故退還保費總和 1.01 倍扣除已領理賠」', sales_pitch: '可當作防癌主約出單，兼顧定期高保障與身故保費退還機制。', is_active: true },
+      { id: '6', company: '全球人壽', category: '防癌險', product_name: '樂齡臻愛防癌定期健康保險', product_code: 'LLD', contract_type: '主約 (10/15/20年期 / 平準費率)', coverage_period: '同繳費年期 (50～80歲)', waiting_period: '90日', core_benefits: '初期/輕度 20%、重度 100%（首年確診退還保費）', special_terms: '高齡免體檢專案（保額5～50萬，不可加附約）；6大特定癌症 +50%；重度後最長20年每年追蹤給100%～200%', sales_pitch: '50～80歲高齡族群專屬免體檢防癌主約，補強長輩癌症與復發風險。', is_active: true },
+      { id: '7', company: '全球人壽', category: '防癌險', product_name: '臻心全意防癌一年期醫療健康保險附約', product_code: 'XCG', contract_type: '附約 (1年期 / 自然費率)', coverage_period: '續保至 81 歲 (0～70歲)', waiting_period: '90日', core_benefits: '現代療程型（1單位=1,000元）：住院 1,000/日＋照護 1,000/日、住院手術 3萬、門診手術 3,000、化放療 1,000/日', special_terms: '標靶藥物治療終身最高 10 萬/單位（無一次金設計）', sales_pitch: '適合已有一次金、想補強標靶藥物與住院照護等現代癌症療程的客戶。', is_active: true },
+      { id: '8', company: '全球人壽', category: '防癌險', product_name: '臻愛一生防癌終身健康保險', product_code: 'PCH', contract_type: '主約 (多年期 / 平準費率)', coverage_period: '終身至 110 歲 (0～70歲)', waiting_period: '90日', core_benefits: '傳統療程主約（1單位）：初期 1萬、重度 15萬、住院 1,000/日、住院手術 2萬、門診手術 3,000、化放療 1,000/日', special_terms: '6大特定癌症提高至 20萬/單位（含直腸/肛門/腎）；含住院前後門診、安寧照護與癌症身故 10萬；累計上限 150萬/單位', sales_pitch: '傳統終身療程型主約，適合偏好終身制且需要身故與完整住院門診項目者。', is_active: true },
+      { id: '9', company: '全球人壽', category: '手術險', product_name: '醫鑫手護一年期手術健康保險附約', product_code: 'XSA', contract_type: '附約 (1年期 / 自然費率)', coverage_period: '續保至 81 歲 (0～65歲)', waiting_period: '30日 (意外0日)', core_benefits: '一般手術一律定額給付（保額 × 1 倍），不分大小手術皆給 1 倍', special_terms: '51項重大手術額外給10倍（年限3次）；104項特定診療0.5～3倍；特定醫材3倍；住院手術關懷金（<6日給3倍、≥6日給6倍）；無理賠最高+80%', sales_pitch: '門診小手術/住院關懷型：小手術反而領得多，且住院動刀直接再加3～6倍關懷金，適合搭配實支補日額。', is_active: true },
+      { id: '10', company: '全球人壽', category: '手術險', product_name: '5Go術喜一年期手術健康保險附約', product_code: 'XSB', contract_type: '附約 (1年期 / 自然費率)', coverage_period: '續保至 81 歲 (0～65歲)', waiting_period: '30日 (意外0日)', core_benefits: '住院與門診分開給倍數：住院手術 2～80 倍、門診手術 1～40 倍（打對折，年限10次）', special_terms: '涵蓋1,499項手術（健保2-2-7或3-3-4-2）；50項重大手術加碼50%（年限3次）；104項特定診療0.5～40倍（年限10次）；特定醫材3倍', sales_pitch: '一年期大手術/高科技診療型：心導管支架、電腦刀給到40倍，大手術最高80倍＋重大加碼50%。', is_active: true },
+      { id: '11', company: '全球人壽', category: '手術險', product_name: '好術喜手術醫療定期健康保險附約', product_code: 'XTS', contract_type: '附約 (10/20/30年期 / 平準費率)', coverage_period: '保障至 85 歲 (0～70歲)', waiting_period: '30日 (意外0日)', core_benefits: '住院與門診同倍數不打折：住院手術 1～100 倍、門診手術 1～100 倍（年限10次）', special_terms: '涵蓋1,528項手術（健保2-2-7或3-3-4-3）；170項特定診療0.5～40倍（年限10次，含大腸息肉、複雜拔牙等）；累計給付上限1,500倍', sales_pitch: '平準保費/門診手術最強型：怕一年期老年漲價、看重現代門診微創手術不打折且處置項目最齊全者首選。', is_active: true }
+    ];
+
+    const EMPTY_PROPOSAL_REPORT = {
+      insured_full: "尚未載入",
+      insured_masked: "尚未載入",
+      insured_info: "—",
+      proposer_info: "—",
+      plan_date: "—",
+      companies: [],
+      policies: [],
+      coverage_matrix: [],
+      diagnostics: ["尚未載入建議書資料，請於上方上傳 2～4 份建議書 PDF 進行彙整。"]
+    };
+
+    let currentReport = JSON.parse(JSON.stringify(EMPTY_PROPOSAL_REPORT));
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const savedUrl = localStorage.getItem('sb_url') || DEFAULT_SUPABASE_URL;
+      const savedKey = localStorage.getItem('sb_key') || DEFAULT_SUPABASE_KEY;
+      const savedGemini = localStorage.getItem('gemini_key') || "";
+
+      document.getElementById('cfg_supabase_url').value = savedUrl;
+      document.getElementById('cfg_supabase_key').value = savedKey;
+      document.getElementById('cfg_gemini_key').value = savedGemini;
+
+      if (savedUrl && savedKey) {
+        initSupabase(savedUrl, savedKey);
+      } else {
+        allProducts = [...FALLBACK_PRODUCTS];
+        selectedProductIds = new Set(['1', '2', '3']);
+        renderProductSelector();
+        renderComparisonTable();
+        renderAdminTable();
+      }
+      renderProposalReport();
+    });
+
+    function initSupabase(url, key) {
+      try {
+        supabaseClient = window.supabase.createClient(url, key);
+        loadProductsFromDB();
+      } catch (e) {
+        console.error(e);
+        updateDbBadge(false, "資料庫連線格式錯誤");
+      }
+    }
+
+    function updateDbBadge(connected, text) {
+      const badge = document.getElementById('dbStatusBadge');
+      if (connected) {
+        badge.className = "text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+        badge.textContent = text || "● 已連線 Supabase 現售庫";
+      } else {
+        badge.className = "text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40";
+        badge.textContent = text || "離線預覽模式（點擊右上設定連線）";
+      }
+    }
+
+    async function loadProductsFromDB() {
+      if (!supabaseClient) return;
+      const { data, error } = await supabaseClient
+        .from('medical_products')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (error) {
+        console.error(error);
+        updateDbBadge(false, "連線失敗，使用離線資料");
+        allProducts = [...FALLBACK_PRODUCTS];
+      } else {
+        updateDbBadge(true, `● 已連線 Supabase（共 ${data.filter(p => p.is_active).length} 檔現售）`);
+        allProducts = data;
+        if (selectedProductIds.size === 0 && allProducts.length >= 2) {
+          const defaultItems = allProducts.filter(p => p.is_active && p.category === '防癌險').slice(0, 3);
+          defaultItems.forEach(item => selectedProductIds.add(String(item.id)));
+        }
+      }
+      renderProductSelector();
+      renderComparisonTable();
+      renderAdminTable();
+    }
+
+    function switchTab(tabName) {
+      ['compare', 'proposal', 'admin'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.add('hidden');
+        const btn = document.getElementById(`tab-btn-${t}`);
+        btn.className = "py-3.5 px-1 border-b-2 border-transparent text-slate-500 hover:text-slate-700 font-medium text-sm";
+      });
+      document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+      document.getElementById(`tab-btn-${tabName}`).className = "py-3.5 px-1 border-b-2 border-teal-600 text-teal-700 font-semibold text-sm";
+    }
+
+    function openSettingsModal() {
+      document.getElementById('settingsModal').classList.remove('hidden');
+      document.getElementById('settingsModal').classList.add('flex');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settingsModal').classList.add('hidden');
+      document.getElementById('settingsModal').classList.remove('flex');
+    }
+
+    function saveSettings() {
+      const url = document.getElementById('cfg_supabase_url').value.trim();
+      const key = document.getElementById('cfg_supabase_key').value.trim();
+      const gemini = document.getElementById('cfg_gemini_key').value.trim();
+      localStorage.setItem('sb_url', url);
+      localStorage.setItem('sb_key', key);
+      localStorage.setItem('gemini_key', gemini);
+      closeSettingsModal();
+      if (url && key) {
+        initSupabase(url, key);
+      }
+    }
+
+    function renderProductSelector() {
+      const cat = document.getElementById('categoryFilter').value;
+      const listEl = document.getElementById('productSelectorList');
+      const activeProducts = allProducts.filter(p => p.is_active && (cat === 'ALL' || p.category === cat));
+
+      if (activeProducts.length === 0) {
+        listEl.innerHTML = `<div class="col-span-full text-xs text-slate-400 py-4 text-center">此分類目前尚無現售商品，可至「3. 現售條款庫管理」新增。</div>`;
+        return;
+      }
+
+      listEl.innerHTML = activeProducts.map(p => {
+        const idStr = String(p.id);
+        const checked = selectedProductIds.has(idStr);
+        return `
+          <div onclick="toggleProductSelect('${idStr}')"
+               class="cursor-pointer p-3 rounded-lg border transition select-none ${checked ? 'border-teal-600 bg-teal-50/70 shadow-sm' : 'border-slate-200 hover:border-slate-300 bg-white'}">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">${p.company} ・ ${p.category}</span>
+              <input type="checkbox" ${checked ? 'checked' : ''} class="rounded text-teal-600 pointer-events-none" />
+            </div>
+            <div class="font-bold text-xs text-slate-800 mt-1.5">${p.product_name}</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">代號：${p.product_code} ｜ ${p.contract_type.split('/')[0]}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function toggleProductSelect(id) {
+      if (selectedProductIds.has(id)) {
+        selectedProductIds.delete(id);
+      } else {
+        if (selectedProductIds.size >= 4) {
+          alert("最多同時並排比較 4 檔商品，請先取消其中一檔。");
+          return;
+        }
+        selectedProductIds.add(id);
+      }
+      renderProductSelector();
+      renderComparisonTable();
+    }
+
+    function clearSelectedProducts() {
+      selectedProductIds.clear();
+      renderProductSelector();
+      renderComparisonTable();
+    }
+
+    function renderComparisonTable() {
+      const selected = allProducts.filter(p => selectedProductIds.has(String(p.id)));
+      const subtitle = document.getElementById('compareSubtitle');
+      const container = document.getElementById('comparisonTableContainer');
+
+      subtitle.textContent = `已選取 ${selected.length} 檔商品（建議勾選 2～4 檔同類商品）`;
+      if (selected.length === 0) {
+        container.innerHTML = `<div class="text-center py-12 text-slate-400 text-sm">請從上方勾選至少 1 檔現售商品開始比對</div>`;
+        return;
+      }
+
+      const rows = [
+        { label: "保險公司 / 險種", getter: p => `<span class="font-semibold text-teal-700">${p.company}</span>（${p.category}）` },
+        { label: "商品代號", getter: p => `<span class="font-mono font-bold text-slate-800">${p.product_code}</span>` },
+        { label: "主附約與繳費年期", getter: p => p.contract_type },
+        { label: "保障期間與投保年齡", getter: p => p.coverage_period || "—" },
+        { label: "疾病等待期", getter: p => `<span class="font-semibold text-amber-700">${p.waiting_period || "30日"}</span>` },
+        { label: "核心理賠給付方式", getter: p => p.core_benefits },
+        { label: "特殊條款亮點或限制", getter: p => p.special_terms || "—" },
+        { label: "業務選品一句話建議", getter: p => `<div class="p-2.5 rounded-lg bg-teal-50 text-teal-900 font-medium">${p.sales_pitch || "—"}</div>` }
+      ];
+
+      container.innerHTML = `
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="bg-slate-100 border-b border-slate-200">
+              <th class="py-3 px-4 font-bold text-slate-700 w-40">比較維度</th>
+              ${selected.map(p => `<th class="py-3 px-4 font-bold text-slate-900 min-w-[210px]">${p.product_name}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200">
+            ${rows.map(r => `
+              <tr>
+                <td class="py-3 px-4 font-semibold text-slate-600 bg-slate-50/70 align-top">${r.label}</td>
+                ${selected.map(p => `<td class="py-3 px-4 text-slate-800 align-top leading-relaxed">${r.getter(p)}</td>`).join('')}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function copyComparisonText() {
+      const selected = allProducts.filter(p => selectedProductIds.has(String(p.id)));
+      if (selected.length === 0) return alert("請先勾選商品");
+      const text = selected.map(p =>
+        `【${p.company} - ${p.product_name} (${p.product_code})】\n・性質：${p.contract_type}｜保障：${p.coverage_period}\n・理賠重點：${p.core_benefits}\n・條款細節：${p.special_terms}\n・選品建議：${p.sales_pitch}`
+      ).join('\n\n');
+      navigator.clipboard.writeText(text);
+      alert("已複製條款比較摘要到剪貼簿，可直接貼給團隊夥伴！");
+    }
+
+    function handleProposalUpload(event) {
+      uploadedFiles = Array.from(event.target.files).slice(0, 4);
+      const listEl = document.getElementById('uploadedFileList');
+      const actionArea = document.getElementById('parseActionArea');
+
+      if (uploadedFiles.length === 0) {
+        listEl.innerHTML = "";
+        actionArea.classList.add('hidden');
+        return;
+      }
+
+      listEl.innerHTML = uploadedFiles.map(f =>
+        `<span class="text-xs bg-white border border-slate-300 px-3 py-1 rounded-full text-slate-700">📄 ${f.name}</span>`
+      ).join('');
+      actionArea.classList.remove('hidden');
+    }
+
+    async function extractPdfText(file) {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let fullText = "";
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        fullText += content.items.map(item => item.str).join(" ") + "\n";
+      }
+      fullText = fullText.replace(/[A-Z][12]\d{8}/g, "[身分證已遮蔽]");
+      fullText = fullText.replace(/09\d{2}-?\d{3}-?\d{3}/g, "[電話已遮蔽]");
+      return fullText;
+    }
+
+    async function analyzeUploadedProposals() {
+      const geminiKey = localStorage.getItem('gemini_key') || document.getElementById('cfg_gemini_key').value.trim();
+      if (!geminiKey) {
+        alert("請先點擊右上角「⚙ 系統設定」填入 Gemini API Key，即可直接解析上傳的建議書 PDF！");
+        openSettingsModal();
+        return;
+      }
+
+      const btn = document.getElementById('runParseBtn');
+      btn.disabled = true;
+      btn.textContent = "⏳ 正在讀取建議書並進行條款檢核...";
+
+      try {
+        let combinedTexts = [];
+        for (const f of uploadedFiles) {
+          const txt = await extractPdfText(f);
+          combinedTexts.push(`=== 檔案：${f.name} ===\n${txt.slice(0, 12000)}`);
+        }
+
+        const prompt = [
+          "你是台灣專業醫療險保單分析師。請閱讀以下同一位保戶的多份保險建議書文字（已去識別化），整理成純 JSON 格式（不要包含 markdown 標記），欄位結構必須嚴格符合以下格式：",
+          '{"insured_full":"被保險人姓名","insured_masked":"姓氏+OO","insured_info":"年齡 性別・職業等級","proposer_info":"要保人資訊","plan_date":"建議書日期","companies":["保險公司1","保險公司2"],"policies":[{"company":"保險公司","name":"商品名稱(代號)","amount":"保額/計畫","term":"繳費年期","coverage":"保障/續保條件","premium":0,"note":"條款關鍵備註"}],"coverage_matrix":[{"category":"實支實付醫療","item":"住院病房限額（每日）","values":["公司1額度","公司2額度"],"note":"條款檢核重點"},{"category":"實支實付醫療","item":"住院雜費限額（每次）","values":["公司1額度","公司2額度"],"note":"條款檢核重點"},{"category":"實支實付醫療","item":"住院/門診手術限額","values":["公司1額度","公司2額度"],"note":"2-2-7或年度次數限制"},{"category":"住院日額 / 手術","item":"定額住院日額 / 手術金","values":["公司1額度","公司2額度"],"note":"條款檢核重點"},{"category":"重大傷病","item":"首次罹患一次金","values":["公司1額度","公司2額度"],"note":"領卡即賠/慢性精神病條件"},{"category":"癌症保障","item":"初期 / 輕度 / 重度一次金","values":["公司1額度","公司2額度"],"note":"原位癌/復發關懷金條件"},{"category":"意外傷害","item":"意外失能 / 實支 / 骨折","values":["公司1額度","公司2額度"],"note":"保證續保與否/意外身故限制"},{"category":"壽險 / 豁免","item":"身故全殘 / 要保人豁免","values":["公司1額度","公司2額度"],"note":"豁免級別差異"}],"diagnostics":["診斷重點1","診斷重點2","診斷重點3"]}',
+          "建議書內容如下：",
+          combinedTexts.join('\n\n')
+        ].join('\n');
+
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json" }
+          })
+        });
+
+        const data = await res.json();
+        const rawJson = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawJson) throw new Error("AI 回傳格式異常");
+
+        currentReport = JSON.parse(rawJson);
+        renderProposalReport();
+        alert("建議書彙整完成！請檢視下方分析表並可直接匯出。");
+      } catch (err) {
+        console.error(err);
+        alert("解析過程發生錯誤，請確認 Gemini API Key 是否正確或稍後再試。");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ 開始彙整並產出綜合保障分析表";
+      }
+    }
+
+    function resetProposalData() {
+      uploadedFiles = [];
+      document.getElementById('proposalFilesInput').value = "";
+      document.getElementById('uploadedFileList').innerHTML = "";
+      document.getElementById('parseActionArea').classList.add('hidden');
+      currentReport = JSON.parse(JSON.stringify(EMPTY_PROPOSAL_REPORT));
+      renderProposalReport();
+    }
+
+    function renderProposalReport() {
+      const mask = document.getElementById('maskNameToggle').checked;
+      const displayName = mask ? currentReport.insured_masked : currentReport.insured_full;
+      document.getElementById('clientMetaSummary').textContent =
+        `被保險人：${displayName}（${currentReport.insured_info}）｜要保人：${currentReport.proposer_info}｜規劃日期：${currentReport.plan_date}`;
+
+      const policyBody = document.getElementById('policyListBody');
+      if (currentReport.policies.length === 0) {
+        policyBody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">目前無資料，請上傳建議書 PDF</td></tr>`;
+      } else {
+        let html = "";
+        const grouped = {};
+        currentReport.policies.forEach(p => {
+          if (!grouped[p.company]) grouped[p.company] = [];
+          grouped[p.company].push(p);
+        });
+
+        Object.keys(grouped).forEach(comp => {
+          let subTotal = 0;
+          grouped[comp].forEach(item => {
+            subTotal += Number(item.premium || 0);
+            html += `
+              <tr class="hover:bg-slate-50">
+                <td class="py-2.5 px-4 font-semibold text-slate-800">${item.company}</td>
+                <td class="py-2.5 px-4 text-slate-800">${item.name}</td>
+                <td class="py-2.5 px-4 font-medium text-teal-700">${item.amount}</td>
+                <td class="py-2.5 px-4 text-slate-600">${item.term}</td>
+                <td class="py-2.5 px-4 text-slate-600">${item.coverage}</td>
+                <td class="py-2.5 px-4 text-right font-mono text-slate-800">$${Number(item.premium || 0).toLocaleString()}</td>
+                <td class="py-2.5 px-4 text-slate-500">${item.note || "—"}</td>
+              </tr>
+            `;
+          });
+          html += `
+            <tr class="bg-slate-100/80 font-bold text-slate-900">
+              <td colspan="5" class="py-2 px-4 text-right">${comp} 年繳保費小計</td>
+              <td class="py-2 px-4 text-right font-mono text-teal-800">$${subTotal.toLocaleString()}</td>
+              <td class="py-2 px-4"></td>
+            </tr>
+          `;
+        });
+        policyBody.innerHTML = html;
+      }
+
+      const headEl = document.getElementById('coverageCompareHead');
+      const bodyEl = document.getElementById('coverageCompareBody');
+      const comps = currentReport.companies || [];
+
+      headEl.innerHTML = `
+        <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+          <th class="py-2.5 px-4 font-semibold w-32">保障面向</th>
+          <th class="py-2.5 px-4 font-semibold w-44">核心理賠項目</th>
+          ${comps.map(c => `<th class="py-2.5 px-4 font-semibold">${c}</th>`).join('')}
+          <th class="py-2.5 px-4 font-semibold">條款關鍵檢核</th>
+        </tr>
+      `;
+
+      if (currentReport.coverage_matrix.length === 0) {
+        bodyEl.innerHTML = `<tr><td colspan="${3 + comps.length}" class="py-8 text-center text-slate-400">尚無對照資料</td></tr>`;
+      } else {
+        bodyEl.innerHTML = currentReport.coverage_matrix.map(row => `
+          <tr class="hover:bg-slate-50">
+            <td class="py-3 px-4 font-bold text-slate-700 bg-slate-50/60 align-top">${row.category}</td>
+            <td class="py-3 px-4 font-medium text-slate-800 align-top">${row.item}</td>
+            ${comps.map((_, idx) => `<td class="py-3 px-4 text-slate-800 align-top">${row.values[idx] || "—"}</td>`).join('')}
+            <td class="py-3 px-4 text-amber-800 bg-amber-50/40 align-top">${row.note || "—"}</td>
+          </tr>
+        `).join('');
+      }
+
+      const diagEl = document.getElementById('diagnosticList');
+      diagEl.innerHTML = (currentReport.diagnostics || []).map(d => `<li>${d}</li>`).join('');
+    }
+
+    function exportProposalExcel() {
+      if (!currentReport.policies || currentReport.policies.length === 0) {
+        return alert("目前沒有可匯出的建議書資料");
+      }
+      const wb = XLSX.utils.book_new();
+
+      const ws1Data = [
+        ["保險公司", "商品名稱", "計畫別/保額", "繳費年期", "保障/續保", "年繳保費", "關鍵備註"],
+        ...currentReport.policies.map(p => [p.company, p.name, p.amount, p.term, p.coverage, Number(p.premium || 0), p.note])
+      ];
+      const ws1 = XLSX.utils.aoa_to_sheet(ws1Data);
+      XLSX.utils.book_append_sheet(wb, ws1, "保單配置與保費總表");
+
+      const ws2Data = [
+        ["保障面向", "核心理賠項目", ...(currentReport.companies || []), "條款關鍵檢核"],
+        ...currentReport.coverage_matrix.map(r => [r.category, r.item, ...(r.values || []), r.note])
+      ];
+      const ws2 = XLSX.utils.aoa_to_sheet(ws2Data);
+      XLSX.utils.book_append_sheet(wb, ws2, "醫療保障額度對照表");
+
+      const mask = document.getElementById('maskNameToggle').checked;
+      const nameTag = mask ? currentReport.insured_masked : currentReport.insured_full;
+      XLSX.writeFile(wb, `綜合保障分析表_${nameTag}.xlsx`);
+    }
+
+    async function handleAddProduct(event) {
+      event.preventDefault();
+      const newProd = {
+        company: document.getElementById('f_company').value.trim(),
+        category: document.getElementById('f_category').value,
+        product_name: document.getElementById('f_product_name').value.trim(),
+        product_code: document.getElementById('f_product_code').value.trim(),
+        contract_type: document.getElementById('f_contract_type').value.trim(),
+        waiting_period: document.getElementById('f_waiting_period').value.trim(),
+        coverage_period: document.getElementById('f_coverage_period').value.trim(),
+        core_benefits: document.getElementById('f_core_benefits').value.trim(),
+        special_terms: document.getElementById('f_special_terms').value.trim(),
+        sales_pitch: document.getElementById('f_sales_pitch').value.trim(),
+        is_active: true
+      };
+
+      if (supabaseClient) {
+        const { error } = await supabaseClient.from('medical_products').insert([newProd]);
+        if (error) {
+          alert("寫入資料庫失敗：" + error.message);
+          return;
+        }
+        await loadProductsFromDB();
+      } else {
+        newProd.id = String(Date.now());
+        allProducts.push(newProd);
+        renderProductSelector();
+        renderAdminTable();
+      }
+
+      document.getElementById('addProductForm').reset();
+      alert("已成功新增現售商品！");
+    }
+
+    async function toggleProductActive(id, currentStatus) {
+      const nextStatus = !currentStatus;
+      if (supabaseClient) {
+        const { error } = await supabaseClient
+          .from('medical_products')
+          .update({ is_active: nextStatus, updated_at: new Date().toISOString() })
+          .eq('id', id);
+        if (error) {
+          alert("狀態更新失敗：" + error.message);
+          return;
+        }
+        await loadProductsFromDB();
+      } else {
+        const target = allProducts.find(p => String(p.id) === String(id));
+        if (target) target.is_active = nextStatus;
+        renderProductSelector();
+        renderComparisonTable();
+        renderAdminTable();
+      }
+    }
+
+    function renderAdminTable() {
+      const tbody = document.getElementById('adminProductTableBody');
+      tbody.innerHTML = allProducts.map(p => `
+        <tr class="${p.is_active ? '' : 'bg-slate-50 opacity-60'}">
+          <td class="py-2.5 px-3 font-medium text-slate-700">${p.company}<br><span class="text-[11px] text-slate-400">${p.category}</span></td>
+          <td class="py-2.5 px-3 font-bold text-slate-800">${p.product_name} <span class="font-mono text-teal-700">(${p.product_code})</span></td>
+          <td class="py-2.5 px-3 text-slate-600">${p.contract_type}</td>
+          <td class="py-2.5 px-3 text-center">
+            <button onclick="toggleProductActive('${p.id}', ${p.is_active})"
+              class="px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${p.is_active ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
+              ${p.is_active ? '● 現售中（點此下架）' : '○ 已停售下架'}
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+  </script>
+</body>
+</html>
